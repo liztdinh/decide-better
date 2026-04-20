@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Decide Better</title>
+
+  <!-- React 18 + Babel (no build step required — open directly in browser) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* ── Reset & base ─────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --accent:       #6366f1;
+      --accent-light: #e0e7ff;
+      --accent-dark:  #4338ca;
+      --text:         #111827;
+      --muted:        #6b7280;
+      --border:       #e5e7eb;
+      --bg:           #f3f4f6;
+      --card:         #ffffff;
+      --danger:       #dc2626;
+      --danger-bg:    #fff1f2;
+      --danger-bd:    #fecdd3;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+
+    .container { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+
+    /* ── Interactive states (can't do :hover in inline styles) ── */
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent) !important;
+      box-shadow: 0 0 0 3px rgba(99,102,241,.12);
+    }
+    .btn-add:hover  { border-color: var(--accent) !important; color: var(--accent) !important; background: var(--accent-light) !important; }
+    .btn-rm:hover   { color: var(--danger) !important; background: var(--danger-bg) !important; }
+    .btn-sec:hover  { background: #e9eaeb !important; }
+    .btn-dng:hover  { background: #ffe4e6 !important; }
+    .btn-hero:hover { transform: translateY(-1px); box-shadow: 0 8px 28px rgba(0,0,0,.25) !important; }
+    .score-btn:hover { transform: scale(1.15); }
+    button { transition: all .15s ease; cursor: pointer; font-family: inherit; }
+
+    /* ── Range slider ────────────────────────────── */
+    input[type=range] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 6px;
+      background: #e5e7eb; border-radius: 3px; outline: none; cursor: pointer;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 1px 4px rgba(99,102,241,.4);
+    }
+    input[type=range]::-moz-range-thumb {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: var(--accent); border: none;
+    }
+
+    /* ── Toast ───────────────────────────────────── */
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; z-index: 999;
+      background: #111827; color: #fff;
+      padding: 11px 20px; border-radius: 8px;
+      font-size: 14px; font-weight: 500;
+      box-shadow: 0 4px 20px rgba(0,0,0,.25);
+      animation: slideup .2s ease;
+    }
+    @keyframes slideup {
+      from { transform: translateY(12px); opacity: 0; }
+      to   { transform: translateY(0);    opacity: 1; }
+    }
+
+    /* ── Responsive ──────────────────────────────── */
+    @media (max-width: 600px) {
+      .container { padding: 0 12px; }
+      .card { padding: 20px 16px !important; }
+      .hero-inner { padding: 60px 16px 70px !important; }
+    }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+// ════════════════════════════════════════════════════════
+//  CONSTANTS & SAMPLE DATA
+// ════════════════════════════════════════════════════════
+
+const STORAGE_KEY = 'decide-better-v1';
+
+// Sample decision used by the "Load Sample" button.
+// To customize the sample, edit the values below.
+const SAMPLE = {
+  decision: {
+    title: 'What should I do this summer?',
+    description: 'Deciding between different summer experiences that will affect my career trajectory and personal growth.',
+  },
+  options: [
+    { id: 'so1', name: 'Internship',      notes: 'Paid software role at a local startup. ~40 hrs/week.' },
+    { id: 'so2', name: 'Study Abroad',    notes: 'Semester program in Barcelona — electives + language immersion.' },
+    { id: 'so3', name: 'Summer Classes',  notes: 'Two online courses to get ahead on degree requirements.' },
+  ],
+  criteria: [
+    { id: 'sc1', name: 'Cost',          weight: 4 },
+    { id: 'sc2', name: 'Career Value',  weight: 5 },
+    { id: 'sc3', name: 'Enjoyment',     weight: 3 },
+    { id: 'sc4', name: 'Flexibility',   weight: 2 },
+  ],
+  // scores[optionId][criterionId] = 1–5
+  scores: {
+    so1: { sc1: 4, sc2: 5, sc3: 3, sc4: 2 },
+    so2: { sc1: 2, sc2: 3, sc3: 5, sc4: 4 },
+    so3: { sc1: 5, sc2: 2, sc3: 2, sc4: 4 },
+  },
+  // Internship: 16+25+9+4 = 54 | Study Abroad: 8+15+15+8 = 46 | Classes: 20+10+6+8 = 44
+  goals: {
+    shortTerm: 'Land a strong resume line item and build real work experience before graduation',
+    longTerm: 'Build a career in tech, ideally in a role with meaningful growth and upside over time',
+  },
+  reflection: '',
+};
+
+// ════════════════════════════════════════════════════════
+//  UTILITY FUNCTIONS
+// ════════════════════════════════════════════════════════
+
+function uid() {
+  return Math.random().toString(36).slice(2, 9);
+}
+
+function defaultState() {
+  return {
+    decision: { title: '', description: '' },
+    options: [
+      { id: uid(), name: '', notes: '' },
+      { id: uid(), name: '', notes: '' },
+    ],
+    criteria: [
+      { id: uid(), name: '', weight: 3 },
+      { id: uid(), name: '', weight: 3 },
+    ],
+    scores: {},
+    goals: { shortTerm: '', longTerm: '' },
+    reflection: '',
+  };
+}
+
+// Core scoring formula: total = Σ (weight × score) for each criterion.
+// Returns array sorted highest → lowest, each item: { option, total, maxPossible, rank }
+function rank(options, criteria, scores) {
+  const maxPossible = criteria.reduce((s, c) => s + c.weight * 5, 0);
+  return options
+    .map(opt => {
+      const total = criteria.reduce((s, c) => {
+        const sc = (scores[opt.id] && scores[opt.id][c.id]) || 0;
+        return s + c.weight * sc;
+      }, 0);
+      return { option: opt, total, maxPossible };
+    })
+    .sort((a, b) => b.total - a.total)
+    .map((item, i) => ({ ...item, rank: i + 1 }));
+}
+
+// Build a natural-language explanation of the top result.
+function explain(ranked, criteria) {
+  if (!ranked.length || ranked[0].total === 0) return null;
+  const top = ranked[0];
+  const topCrit = [...criteria]
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 2)
+    .map(c => c.name || 'an unnamed criterion');
+
+  const pct = top.maxPossible > 0
+    ? ` (${Math.round((top.total / top.maxPossible) * 100)}% of the max possible)`
+    : '';
+
+  let text = `${top.option.name || 'The top option'} ranked #1 with a weighted score of ${top.total}${pct}.`;
+
+  if (topCrit.length > 0) {
+    text += ` It performed strongly on ${topCrit.join(' and ')}, the ${topCrit.length === 1 ? 'criterion' : 'criteria'} you weighted most heavily.`;
+  }
+
+  if (ranked.length > 1) {
+    const diff = top.total - ranked[1].total;
+    if (diff === 0) {
+      text += ` It tied with ${ranked[1].option.name || 'the runner-up'} — try adjusting weights or scores to break the tie.`;
+    } else if (diff <= 5) {
+      text += ` The race was close — ${ranked[1].option.name || 'the runner-up'} was only ${diff} point${diff === 1 ? '' : 's'} behind.`;
+    }
+  }
+  return text;
+}
+
+// Build a goal-aware strategic recommendation.
+// Returns a multi-paragraph string, or null if no goals entered / no scores yet.
+function explainStrategic(ranked, criteria, goals) {
+  const st = (goals.shortTerm || '').trim();
+  const lt = (goals.longTerm  || '').trim();
+  if (!st && !lt) return null;
+  if (!ranked.length || ranked[0].total === 0) return null;
+
+  const top        = ranked[0];
+  const second     = ranked.length > 1 ? ranked[1] : null;
+  const topName    = top.option.name || 'the top option';
+  const secondName = second ? (second.option.name || 'the runner-up') : null;
+  const scoreDiff  = second ? top.total - second.total : null;
+  const isClose    = scoreDiff !== null && scoreDiff > 0 && scoreDiff <= 5;
+
+  // Top two highest-weighted criteria names (for referencing in text)
+  const topCrit = [...criteria]
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 2)
+    .map(c => c.name || 'unnamed')
+    .filter(Boolean);
+
+  const paragraphs = [];
+
+  // ── Para 1: Frame the strategic lens ──────────────────────────────
+  if (st && lt) {
+    paragraphs.push(
+      `Taking both goals into account — short-term: "${st}"; long-term: "${lt}" — ` +
+      `here's how the scoring result holds up strategically.`
+    );
+  } else if (st) {
+    paragraphs.push(
+      `With your short-term goal in mind — "${st}" — ` +
+      `here's how to interpret ${topName}'s numerical lead.`
+    );
+  } else {
+    paragraphs.push(
+      `With your long-term goal in mind — "${lt}" — ` +
+      `here's how to interpret ${topName}'s numerical lead.`
+    );
+  }
+
+  // ── Para 2: Short-term alignment ──────────────────────────────────
+  if (st) {
+    const isVague = st.length < 30;
+    if (isVague) {
+      paragraphs.push(
+        `Your short-term goal ("${st}") is fairly brief, so it's difficult to evaluate alignment with confidence — that judgment belongs to you. ` +
+        `The key question to ask: does choosing ${topName} move you meaningfully toward this goal in the near term, or does another option get you there more directly?`
+      );
+    } else {
+      const strength = top.total > top.maxPossible * 0.65 ? 'strong overall fit' : 'reasonable but not dominant fit';
+      paragraphs.push(
+        `For your short-term goal, ${topName} shows a ${strength} in the scoring, ` +
+        `driven largely by ${topCrit.join(' and ')}. ` +
+        `If those criteria directly reflect what your short-term goal requires, the recommendation holds. ` +
+        `If your goal demands something the scoring didn't fully capture, that gap is worth naming explicitly before committing.`
+      );
+    }
+  }
+
+  // ── Para 3: Long-term alignment ───────────────────────────────────
+  if (lt) {
+    const isVague = lt.length < 30;
+    if (isVague) {
+      paragraphs.push(
+        `Your long-term goal ("${lt}") is stated broadly. A useful check: in two or three years, which option are you more likely to be glad you chose? ` +
+        `If the answer doesn't immediately match the scoring result, that instinct carries real weight.`
+      );
+    } else {
+      paragraphs.push(
+        `On the long-term side — "${lt}" — it's worth asking whether ${topName}'s scoring strengths ` +
+        `(particularly on ${topCrit[0] || 'the top criteria'}) actually translate into long-run payoff. ` +
+        `Short-term performance on a criterion doesn't always compound into lasting advantage. ` +
+        `If ${topName} involves trade-offs that only surface later, factor those in before treating this as final.`
+      );
+    }
+  }
+
+  // ── Para 4: Close race + goal as tiebreaker ────────────────────────
+  if (isClose && secondName) {
+    paragraphs.push(
+      `The margin between ${topName} and ${secondName} is narrow (${scoreDiff} point${scoreDiff === 1 ? '' : 's'}). ` +
+      `When scores are this close, your goals should tip the balance. ` +
+      `If ${secondName} feels more directly aligned with either goal — especially the longer-term one — ` +
+      `that's a legitimate reason to revisit the weighting before deciding.`
+    );
+  }
+
+  // ── Para 5: Tension between short and long-term goals ─────────────
+  if (st && lt) {
+    paragraphs.push(
+      `One thing worth checking: do your short-term and long-term goals point in the same direction, or is there tension between them? ` +
+      `If pursuing "${st}" in the near term comes at a real cost to "${lt}" over time — or vice versa — ` +
+      `the scoring result may not surface that conflict. The model reflects what you measured; it can't weigh what you left out.`
+    );
+  }
+
+  return paragraphs.join('\n\n');
+}
+
+// Build plain-text export summary.
+function buildExport(decision, options, criteria, scores, ranked, goals) {
+  const line = '─'.repeat(50);
+  const rows = [
+    line,
+    'DECIDE BETTER — Decision Summary',
+    line, '',
+    `Decision: ${decision.title || '(Untitled)'}`,
+  ];
+  if (decision.description) rows.push(`Context:  ${decision.description}`);
+  const st = goals && (goals.shortTerm || '').trim();
+  const lt = goals && (goals.longTerm  || '').trim();
+  if (st || lt) {
+    rows.push('', 'GOALS:');
+    if (st) rows.push(`  Short-term: ${st}`);
+    if (lt) rows.push(`  Long-term:  ${lt}`);
+  }
+  rows.push('', 'OPTIONS:');
+  options.forEach(o => rows.push(`  • ${o.name || '(Unnamed)'}${o.notes ? ' — ' + o.notes : ''}`));
+  rows.push('', 'CRITERIA & WEIGHTS:');
+  criteria.forEach(c => rows.push(`  • ${c.name || '(Unnamed)'} (weight: ${c.weight}/5)`));
+  rows.push('', 'SCORING BREAKDOWN:');
+  options.forEach(o => {
+    rows.push(`  ${o.name || '(Unnamed)'}:`);
+    criteria.forEach(c => {
+      const s = (scores[o.id] && scores[o.id][c.id]) || 0;
+      rows.push(`    ${c.name || '(Unnamed)'}: ${s}/5 × weight ${c.weight} = ${s * c.weight}`);
+    });
+  });
+  rows.push('', 'RESULTS (ranked):');
+  const labels = ['1st', '2nd', '3rd', '4th', '5th'];
+  ranked.forEach((r, i) => {
+    rows.push(`  ${labels[i] || `${i+1}th`}: ${r.option.name || '(Unnamed)'} — Score: ${r.total} / ${r.maxPossible}`);
+  });
+  const exp = explain(ranked, criteria);
+  if (exp) { rows.push('', 'WHY THIS RESULT:', `  ${exp}`); }
+  const strat = goals ? explainStrategic(ranked, criteria, goals) : null;
+  if (strat) {
+    rows.push('', 'STRATEGIC RECOMMENDATION:');
+    strat.split('\n\n').forEach(para => rows.push(`  ${para}`));
+  }
+  rows.push('', line, `Generated: ${new Date().toLocaleString()}`, line);
+  return rows.join('\n');
+}
+
+// localStorage helpers
+function save(state) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    // Forward-compatibility: ensure goals field exists for data saved before this feature was added
+    if (!parsed.goals) parsed.goals = { shortTerm: '', longTerm: '' };
+    return parsed;
+  } catch (_) { return null; }
+}
+
+// ════════════════════════════════════════════════════════
+//  SHARED STYLE TOKENS  (edit this object to restyle the app)
+// ════════════════════════════════════════════════════════
+
+const T = {
+  card: {
+    background: '#fff',
+    borderRadius: 16,
+    padding: '28px 32px',
+    marginTop: 20,
+    boxShadow: '0 1px 3px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.04)',
+    border: '1px solid #ebebeb',
+  },
+  label: {
+    display: 'block',
+    fontSize: 11,
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    letterSpacing: '.07em',
+    color: '#4b5563',
+    marginBottom: 6,
+  },
+  input: {
+    width: '100%',
+    padding: '10px 14px',
+    border: '1.5px solid #e5e7eb',
+    borderRadius: 8,
+    fontSize: 14,
+    color: '#111827',
+    background: '#fff',
+    resize: 'vertical',
+    fontFamily: 'inherit',
+  },
+  itemBox: {
+    background: '#f9fafb',
+    border: '1px solid #e5e7eb',
+    borderRadius: 10,
+    padding: '14px 16px',
+  },
+  itemTag: { fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.07em', color: '#9ca3af' },
+  btnAdd: {
+    width: '100%', padding: '10px', border: '1.5px dashed #d1d5db',
+    borderRadius: 8, background: 'transparent', color: '#9ca3af', fontSize: 14,
+  },
+  btnRm: {
+    background: 'transparent', border: 'none', color: '#d1d5db',
+    fontSize: 15, lineHeight: 1, padding: '2px 6px', borderRadius: 4,
+  },
+  btnSec: {
+    background: '#f3f4f6', color: '#374151', border: '1px solid #e5e7eb',
+    borderRadius: 8, padding: '10px 20px', fontSize: 14, fontWeight: 500,
+  },
+  btnDng: {
+    background: '#fff1f2', color: '#dc2626', border: '1px solid #fecdd3',
+    borderRadius: 8, padding: '10px 20px', fontSize: 14, fontWeight: 500,
+  },
+  badge: {
+    background: 'var(--accent-light)', color: 'var(--accent)',
+    borderRadius: 20, padding: '3px 12px', fontSize: 12, fontWeight: 700,
+  },
+  alert: {
+    borderRadius: 8, padding: '8px 14px', fontSize: 13,
+    background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412',
+  },
+  infoBox: {
+    borderRadius: 8, padding: '8px 14px', fontSize: 13,
+    background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af',
+  },
+  empty: { textAlign: 'center', padding: '40px 20px', color: '#9ca3af', fontSize: 14 },
+};
+
+// ════════════════════════════════════════════════════════
+//  SMALL SHARED COMPONENTS
+// ════════════════════════════════════════════════════════
+
+// Score picker — 5 circular buttons per matrix cell
+function ScoreSelector({ score, onChange }) {
+  return (
+    <div style={{ display: 'flex', gap: 3, justifyContent: 'center' }}>
+      {[1,2,3,4,5].map(n => {
+        const sel = score === n;
+        const fill = score >= n && score > 0;
+        return (
+          <button
+            key={n}
+            className="score-btn"
+            onClick={() => onChange(n)}
+            title={`Score ${n}`}
+            style={{
+              width: 26, height: 26, borderRadius: '50%', border: 'none',
+              fontSize: 11, fontWeight: 700,
+              background: sel ? 'var(--accent)' : fill ? 'var(--accent-light)' : '#f3f4f6',
+              color: sel ? '#fff' : fill ? 'var(--accent)' : '#9ca3af',
+              outline: sel ? '2px solid var(--accent-dark)' : 'none',
+              outlineOffset: 1,
+            }}
+          >{n}</button>
+        );
+      })}
+    </div>
+  );
+}
+
+// Generic section card wrapper
+function Card({ id, title, subtitle, children }) {
+  return (
+    <div id={id} className="card" style={T.card}>
+      <h2 style={{ fontSize: 19, fontWeight: 700, color: '#111827', margin: '0 0 4px' }}>{title}</h2>
+      {subtitle && <p style={{ fontSize: 14, color: '#6b7280', margin: '0 0 20px' }}>{subtitle}</p>}
+      {children}
+    </div>
+  );
+}
+
+// Toast notification
+function Toast({ msg }) {
+  return <div className="toast">{msg}</div>;
+}
+
+// ════════════════════════════════════════════════════════
+//  HERO SECTION
+// ════════════════════════════════════════════════════════
+
+function Hero() {
+  function scroll() {
+    document.getElementById('sec-decision')?.scrollIntoView({ behavior: 'smooth' });
+  }
+  return (
+    <header style={{ background: 'linear-gradient(135deg, #4338ca 0%, #7c3aed 100%)', color: '#fff' }}>
+      <div className="container hero-inner" style={{ textAlign: 'center', padding: '80px 20px 90px' }}>
+        <div style={{
+          display: 'inline-block', background: 'rgba(255,255,255,.18)',
+          borderRadius: 20, padding: '4px 16px',
+          fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', marginBottom: 18,
+        }}>Decision Support Tool</div>
+
+        <h1 style={{ fontSize: 'clamp(38px,7vw,64px)', fontWeight: 800, letterSpacing: '-.03em', lineHeight: 1.08, margin: '0 0 18px' }}>
+          Decide Better
+        </h1>
+
+        <p style={{ fontSize: 'clamp(16px,2.5vw,19px)', opacity: .85, maxWidth: 500, margin: '0 auto 36px', lineHeight: 1.55 }}>
+          Stop going in circles. Compare your options against what actually matters,
+          weighted by how much each factor counts to you.
+        </p>
+
+        <button
+          className="btn-hero"
+          onClick={scroll}
+          style={{
+            background: '#fff', color: 'var(--accent-dark)',
+            border: 'none', borderRadius: 12,
+            padding: '14px 34px', fontSize: 15, fontWeight: 700,
+            boxShadow: '0 4px 20px rgba(0,0,0,.2)',
+          }}
+        >Start Your Decision →</button>
+
+        <p style={{ marginTop: 16, fontSize: 12, opacity: .55 }}>
+          Everything stays in your browser. Nothing is sent anywhere.
+        </p>
+      </div>
+    </header>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 1 — DECISION DETAILS
+// ════════════════════════════════════════════════════════
+
+function DecisionSection({ decision, onUpdate }) {
+  return (
+    <Card id="sec-decision" title="1 · Your Decision" subtitle="What are you trying to decide?">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div>
+          <label style={T.label}>Decision Title</label>
+          <input
+            type="text"
+            placeholder='e.g. "Which job offer should I take?"'
+            value={decision.title}
+            onChange={e => onUpdate('title', e.target.value)}
+            style={T.input}
+          />
+        </div>
+        <div>
+          <label style={T.label}>Context <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>
+          <textarea
+            placeholder="Background info, constraints, or anything that frames the decision…"
+            value={decision.description}
+            onChange={e => onUpdate('description', e.target.value)}
+            rows={3}
+            style={T.input}
+          />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 2 — OPTIONS
+// ════════════════════════════════════════════════════════
+
+function OptionCard({ opt, idx, onUpdate, onRemove, canRemove }) {
+  return (
+    <div style={T.itemBox}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <span style={T.itemTag}>Option {idx + 1}</span>
+        {canRemove && (
+          <button className="btn-rm" onClick={() => onRemove(opt.id)} style={T.btnRm} title="Remove">✕</button>
+        )}
+      </div>
+      <input
+        type="text"
+        placeholder='Name (e.g. "Option A", "City B", "Company C")'
+        value={opt.name}
+        onChange={e => onUpdate(opt.id, 'name', e.target.value)}
+        style={T.input}
+      />
+      <input
+        type="text"
+        placeholder="Notes (optional)"
+        value={opt.notes}
+        onChange={e => onUpdate(opt.id, 'notes', e.target.value)}
+        style={{ ...T.input, marginTop: 8, fontSize: 13, color: '#6b7280' }}
+      />
+    </div>
+  );
+}
+
+function OptionsSection({ options, onAdd, onUpdate, onRemove }) {
+  const atMax = options.length >= 5;
+  const atMin = options.length <= 2;
+  return (
+    <Card id="sec-options" title="2 · Options" subtitle="What are you choosing between? Add 2 to 5 options.">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {options.map((o, i) => (
+          <OptionCard key={o.id} opt={o} idx={i} onUpdate={onUpdate} onRemove={onRemove} canRemove={!atMin} />
+        ))}
+
+        {options.length < 2 && (
+          <div style={T.alert}>Add at least 2 options to continue.</div>
+        )}
+
+        {atMax
+          ? <p style={{ textAlign: 'center', fontSize: 13, color: '#9ca3af', padding: '6px 0' }}>Maximum of 5 options reached.</p>
+          : <button className="btn-add" onClick={onAdd} style={T.btnAdd}>+ Add Option ({options.length}/5)</button>
+        }
+      </div>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 3 — CRITERIA
+// ════════════════════════════════════════════════════════
+
+const WEIGHT_LABEL = { 1: 'Low', 2: 'Somewhat', 3: 'Moderate', 4: 'High', 5: 'Critical' };
+
+function CritRow({ crit, idx, onUpdate, onRemove, canRemove }) {
+  return (
+    <div style={T.itemBox}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <span style={T.itemTag}>Criterion {idx + 1}</span>
+        {canRemove && (
+          <button className="btn-rm" onClick={() => onRemove(crit.id)} style={T.btnRm} title="Remove">✕</button>
+        )}
+      </div>
+      <input
+        type="text"
+        placeholder='e.g. "Cost", "Career Growth", "Flexibility"'
+        value={crit.name}
+        onChange={e => onUpdate(crit.id, 'name', e.target.value)}
+        style={T.input}
+      />
+      <div style={{ marginTop: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <span style={T.label}>Importance Weight</span>
+          <span style={T.badge}>{crit.weight} — {WEIGHT_LABEL[crit.weight]}</span>
+        </div>
+        <input
+          type="range" min="1" max="5" step="1"
+          value={crit.weight}
+          onChange={e => onUpdate(crit.id, 'weight', parseInt(e.target.value))}
+        />
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+          {[1,2,3,4,5].map(n => (
+            <span key={n} style={{ fontSize: 11, fontWeight: crit.weight === n ? 700 : 400, color: crit.weight === n ? 'var(--accent)' : '#d1d5db' }}>{n}</span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CriteriaSection({ criteria, onAdd, onUpdate, onRemove }) {
+  return (
+    <Card id="sec-criteria" title="3 · Criteria" subtitle="What factors matter for this decision? Drag the slider to set importance.">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {criteria.map((c, i) => (
+          <CritRow key={c.id} crit={c} idx={i} onUpdate={onUpdate} onRemove={onRemove} canRemove={criteria.length > 1} />
+        ))}
+        {criteria.length === 0 && <div style={T.alert}>Add at least one criterion to evaluate your options.</div>}
+        <button className="btn-add" onClick={onAdd} style={T.btnAdd}>+ Add Criterion</button>
+      </div>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 4 — SCORING MATRIX
+// ════════════════════════════════════════════════════════
+
+function ScoringMatrix({ options, criteria, scores, onScore }) {
+  if (options.length < 2 || criteria.length < 1) {
+    return (
+      <Card id="sec-matrix" title="4 · Score Your Options" subtitle="Rate each option 1–5 on each criterion">
+        <div style={T.empty}>Complete at least 2 options and 1 criterion above to unlock scoring.</div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card id="sec-matrix" title="4 · Score Your Options" subtitle="Click a number (1 = poor → 5 = excellent) to rate each option per criterion.">
+      <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
+          <thead>
+            <tr>
+              {/* Corner label */}
+              <th style={{ padding: '8px 12px 14px', textAlign: 'left', minWidth: 140, fontSize: 11, color: '#9ca3af', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.06em' }}>
+                Option ↓ / Criterion →
+              </th>
+              {criteria.map(c => (
+                <th key={c.id} style={{ padding: '10px 8px', textAlign: 'center', minWidth: 110, background: '#f3f4f6', borderRadius: 8, verticalAlign: 'top' }}>
+                  <div style={{ fontWeight: 600, color: '#374151' }}>{c.name || 'Untitled'}</div>
+                  <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>weight: {c.weight}</div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {options.map((opt, ri) => (
+              <tr key={opt.id} style={{ background: ri % 2 === 0 ? '#fff' : '#fafafa' }}>
+                <td style={{ padding: '12px', borderTop: '1px solid #f0f0f0', fontWeight: 500, minWidth: 140 }}>
+                  <div style={{ color: '#111827' }}>{opt.name || `Option ${ri + 1}`}</div>
+                  {opt.notes && <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>{opt.notes}</div>}
+                </td>
+                {criteria.map(c => {
+                  const sc = (scores[opt.id] && scores[opt.id][c.id]) || 0;
+                  return (
+                    <td key={c.id} style={{ padding: '10px 6px', borderTop: '1px solid #f0f0f0', textAlign: 'center' }}>
+                      <ScoreSelector score={sc} onChange={v => onScore(opt.id, c.id, v)} />
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 12, textAlign: 'center' }}>
+        Unscored cells count as 0. Score all cells for the most accurate result.
+      </p>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 5 — GOALS AND CONTEXT
+// ════════════════════════════════════════════════════════
+
+function GoalsSection({ goals, onUpdate }) {
+  return (
+    <Card id="sec-goals" title="5 · Goals and Context" subtitle="Optional — helps generate a strategic recommendation alongside the scoring result.">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div>
+          <label style={T.label}>
+            Short-term goal{' '}
+            <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span>
+          </label>
+          <textarea
+            placeholder='e.g. "Land a strong internship before graduation" or "Reduce monthly expenses this quarter"'
+            value={goals.shortTerm}
+            onChange={e => onUpdate('shortTerm', e.target.value)}
+            rows={2}
+            style={T.input}
+          />
+        </div>
+        <div>
+          <label style={T.label}>
+            Long-term goal{' '}
+            <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span>
+          </label>
+          <textarea
+            placeholder='e.g. "Build a career in product management" or "Achieve financial independence by 40"'
+            value={goals.longTerm}
+            onChange={e => onUpdate('longTerm', e.target.value)}
+            rows={2}
+            style={T.input}
+          />
+        </div>
+        {(goals.shortTerm.trim() || goals.longTerm.trim()) && (
+          <div style={{
+            fontSize: 13, color: '#374151', background: '#f9fafb',
+            border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 14px',
+          }}>
+            <span style={{ color: 'var(--accent)', fontWeight: 700 }}>✓</span>{' '}
+            Goals saved — a strategic recommendation will appear in the Results section below.
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 6 — RESULTS
+// ════════════════════════════════════════════════════════
+
+function ResultRow({ item, isTop }) {
+  const pct = item.maxPossible > 0 ? Math.round((item.total / item.maxPossible) * 100) : 0;
+  const medals = ['🥇', '🥈', '🥉'];
+  const medal = item.rank <= 3 ? medals[item.rank - 1] : `${item.rank}.`;
+
+  return (
+    <div style={{
+      borderRadius: 10,
+      padding: '14px 18px',
+      marginBottom: 8,
+      background: isTop ? 'linear-gradient(135deg,#eef2ff,#e0e7ff)' : '#f9fafb',
+      border: isTop ? '2px solid #c7d2fe' : '1px solid #e5e7eb',
+      display: 'flex', flexDirection: 'column', gap: 8,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <span style={{ fontSize: 22, lineHeight: 1, flexShrink: 0 }}>{medal}</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, color: isTop ? 'var(--accent-dark)' : '#111827' }}>
+            {item.option.name || 'Untitled Option'}
+          </div>
+          {isTop && <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 600, marginTop: 2 }}>✓ Top Recommendation</div>}
+        </div>
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: 20, color: isTop ? 'var(--accent-dark)' : '#374151' }}>{item.total}</div>
+          <div style={{ fontSize: 11, color: '#9ca3af' }}>/ {item.maxPossible} pts</div>
+        </div>
+      </div>
+      {/* Progress bar */}
+      <div style={{ background: '#e5e7eb', borderRadius: 4, height: 6, overflow: 'hidden' }}>
+        <div style={{ height: '100%', borderRadius: 4, width: `${pct}%`, background: isTop ? 'var(--accent)' : '#9ca3af', transition: 'width .35s ease' }} />
+      </div>
+      <div style={{ fontSize: 11, color: '#9ca3af', textAlign: 'right' }}>{pct}% of max possible</div>
+    </div>
+  );
+}
+
+function ResultsSection({ options, criteria, scores, goals }) {
+  if (options.length < 2 || criteria.length < 1) {
+    return (
+      <Card id="sec-results" title="6 · Results" subtitle="Your ranked recommendation will appear here.">
+        <div style={T.empty}>Complete the options and criteria sections to see results.</div>
+      </Card>
+    );
+  }
+
+  const ranked    = rank(options, criteria, scores);
+  const hasScores = ranked.some(r => r.total > 0);
+
+  // Card 1: analytical explanation grounded purely in the weighted scores
+  const analyticalExp = hasScores ? explain(ranked, criteria) : null;
+
+  // Card 2: goal-aware strategic recommendation (only when goals exist + scores exist)
+  const strategicExp  = hasScores ? explainStrategic(ranked, criteria, goals) : null;
+
+  return (
+    <Card id="sec-results" title="6 · Results" subtitle="Ranked by total weighted score — updates live as you score.">
+      {!hasScores && (
+        <div style={{ ...T.infoBox, marginBottom: 16 }}>
+          Score your options in the matrix above to see results.
+        </div>
+      )}
+
+      {/* Ranked option rows */}
+      {ranked.map((item, i) => (
+        <ResultRow key={item.option.id} item={item} isTop={i === 0} />
+      ))}
+
+      {/* ── Card 1: Why this result? (scoring-based, analytical) ── */}
+      {analyticalExp && (
+        <div style={{
+          marginTop: 18,
+          background: '#f0f4ff', border: '1px solid #c7d2fe', borderRadius: 10, padding: '16px 18px',
+        }}>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--accent)', marginBottom: 6 }}>
+            Why this result?
+          </div>
+          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.65, color: '#374151' }}>{analyticalExp}</p>
+        </div>
+      )}
+
+      {/* ── Card 2: Strategic recommendation (goal-aware, advisory) ── */}
+      {strategicExp && (
+        <div style={{
+          marginTop: 12,
+          background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 10, padding: '16px 18px',
+        }}>
+          <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: '#15803d', marginBottom: 10 }}>
+            Strategic recommendation
+          </div>
+          {/* Split on double-newline to render multi-paragraph text cleanly */}
+          {strategicExp.split('\n\n').map((para, i) => (
+            <p key={i} style={{ margin: i === 0 ? 0 : '10px 0 0', fontSize: 14, lineHeight: 1.7, color: '#374151' }}>
+              {para}
+            </p>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  SECTION 7 — REFLECTION / GUT CHECK
+// ════════════════════════════════════════════════════════
+
+const PROMPTS = [
+  'Does this result feel right to you?',
+  'Were you hoping a different option would come out on top?',
+  'Is there a criterion you might be undervaluing or overvaluing?',
+  'Are there important factors you left out of your criteria list?',
+];
+
+function ReflectionSection({ reflection, onUpdate }) {
+  return (
+    <Card id="sec-reflection" title="7 · Gut Check" subtitle="Sit with the result before committing. Numbers inform — they don't decide.">
+      <div style={{ background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 10, padding: '14px 18px', marginBottom: 16 }}>
+        {PROMPTS.map((p, i) => (
+          <div key={i} style={{
+            display: 'flex', gap: 10, padding: '7px 0', fontSize: 14, color: '#374151',
+            borderBottom: i < PROMPTS.length - 1 ? '1px solid #f0f0f0' : 'none',
+          }}>
+            <span style={{ color: 'var(--accent)', fontWeight: 700, flexShrink: 0 }}>•</span>
+            <span>{p}</span>
+          </div>
+        ))}
+      </div>
+      <label style={T.label}>Your Reflection <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></label>
+      <textarea
+        placeholder="Write down any thoughts, hesitations, or final considerations…"
+        value={reflection}
+        onChange={e => onUpdate(e.target.value)}
+        rows={4}
+        style={T.input}
+      />
+    </Card>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  UTILITY BAR (Reset / Sample / Export)
+// ════════════════════════════════════════════════════════
+
+function UtilityBar({ onReset, onSample, onExport }) {
+  return (
+    <div style={{ ...T.card, textAlign: 'center', padding: '22px 24px', marginBottom: 48 }}>
+      <p style={{ fontSize: 12, color: '#9ca3af', marginBottom: 14, textTransform: 'uppercase', letterSpacing: '.07em', fontWeight: 600 }}>
+        Utility Actions
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+        <button className="btn-sec" onClick={onSample} style={T.btnSec}>📋 Load Sample Decision</button>
+        <button className="btn-sec" onClick={onExport} style={T.btnSec}>📄 Copy Summary to Clipboard</button>
+        <button className="btn-dng" onClick={onReset}  style={T.btnDng}>↺ Reset Everything</button>
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  FOOTER
+// ════════════════════════════════════════════════════════
+
+function Footer() {
+  return (
+    <footer style={{ textAlign: 'center', padding: '28px 20px', fontSize: 12, color: '#9ca3af', borderTop: '1px solid #e5e7eb', background: '#fff' }}>
+      Decide Better — data saved automatically in your browser's localStorage.
+    </footer>
+  );
+}
+
+// ════════════════════════════════════════════════════════
+//  APP  (state lives here; everything else is pure display)
+// ════════════════════════════════════════════════════════
+
+function App() {
+  // Initialise from localStorage on first mount, fall back to blank state.
+  const [state, setState] = React.useState(() => load() || defaultState());
+  const [toast, setToast] = React.useState(null);
+
+  // Persist every state change to localStorage automatically.
+  React.useEffect(() => { save(state); }, [state]);
+
+  function showToast(msg) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2600);
+  }
+
+  // ── Decision ────────────────────────────────────────
+  function updateDecision(field, val) {
+    setState(s => ({ ...s, decision: { ...s.decision, [field]: val } }));
+  }
+
+  // ── Options ─────────────────────────────────────────
+  function addOption() {
+    if (state.options.length >= 5) return;
+    setState(s => ({ ...s, options: [...s.options, { id: uid(), name: '', notes: '' }] }));
+  }
+  function updateOption(id, field, val) {
+    setState(s => ({ ...s, options: s.options.map(o => o.id === id ? { ...o, [field]: val } : o) }));
+  }
+  function removeOption(id) {
+    setState(s => {
+      const newScores = { ...s.scores };
+      delete newScores[id]; // clean up scores for removed option
+      return { ...s, options: s.options.filter(o => o.id !== id), scores: newScores };
+    });
+  }
+
+  // ── Criteria ─────────────────────────────────────────
+  function addCriterion() {
+    setState(s => ({ ...s, criteria: [...s.criteria, { id: uid(), name: '', weight: 3 }] }));
+  }
+  function updateCriterion(id, field, val) {
+    setState(s => ({ ...s, criteria: s.criteria.map(c => c.id === id ? { ...c, [field]: val } : c) }));
+  }
+  function removeCriterion(id) {
+    setState(s => {
+      // Strip this criterion from every option's score map
+      const newScores = {};
+      Object.entries(s.scores).forEach(([oid, map]) => {
+        const m = { ...map };
+        delete m[id];
+        newScores[oid] = m;
+      });
+      return { ...s, criteria: s.criteria.filter(c => c.id !== id), scores: newScores };
+    });
+  }
+
+  // ── Scoring ──────────────────────────────────────────
+  function updateScore(optId, critId, val) {
+    setState(s => ({
+      ...s,
+      scores: { ...s.scores, [optId]: { ...(s.scores[optId] || {}), [critId]: val } },
+    }));
+  }
+
+  // ── Goals ─────────────────────────────────────────────
+  function updateGoals(field, val) {
+    setState(s => ({ ...s, goals: { ...s.goals, [field]: val } }));
+  }
+
+  // ── Utility actions ──────────────────────────────────
+  function loadSample() {
+    setState({ ...SAMPLE, reflection: '' });
+    showToast('Sample decision loaded!');
+    setTimeout(() => document.getElementById('sec-decision')?.scrollIntoView({ behavior: 'smooth' }), 80);
+  }
+
+  function resetAll() {
+    if (window.confirm('Reset everything and start fresh? This will clear all your data.')) {
+      setState(defaultState());
+      showToast('Decision reset.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function exportSummary() {
+    const ranked = rank(state.options, state.criteria, state.scores);
+    const text = buildExport(state.decision, state.options, state.criteria, state.scores, ranked, state.goals);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text)
+        .then(() => showToast('Summary copied to clipboard!'))
+        .catch(() => window.prompt('Copy this summary:', text));
+    } else {
+      window.prompt('Copy this summary:', text);
+    }
+  }
+
+  return (
+    <div>
+      <Hero />
+      <main className="container" style={{ paddingTop: 24, paddingBottom: 40 }}>
+        <DecisionSection decision={state.decision} onUpdate={updateDecision} />
+        <OptionsSection  options={state.options}   onAdd={addOption}    onUpdate={updateOption}    onRemove={removeOption} />
+        <CriteriaSection criteria={state.criteria} onAdd={addCriterion} onUpdate={updateCriterion} onRemove={removeCriterion} />
+        <ScoringMatrix   options={state.options} criteria={state.criteria} scores={state.scores} onScore={updateScore} />
+        <GoalsSection    goals={state.goals} onUpdate={updateGoals} />
+        <ResultsSection  options={state.options} criteria={state.criteria} scores={state.scores} goals={state.goals} />
+        <ReflectionSection reflection={state.reflection} onUpdate={v => setState(s => ({ ...s, reflection: v }))} />
+        <UtilityBar onReset={resetAll} onSample={loadSample} onExport={exportSummary} />
+      </main>
+      <Footer />
+      {toast && <Toast msg={toast} />}
+    </div>
+  );
+}
+
+// ── Mount ──────────────────────────────────────────────
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
